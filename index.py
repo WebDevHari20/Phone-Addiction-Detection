@@ -5,17 +5,16 @@ import pickle
 from pathlib import Path
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler, LabelEncoder
-from sklearn.tree import DecisionTreeClassifier
-from sklearn.metrics import accuracy_score, confusion_matrix, classification_report
+from sklearn.ensemble import RandomForestClassifier  # Upgraded to Random Forest
+from sklearn.metrics import accuracy_score, classification_report
 
 # ==========================================
 # BLOCK 1: DATA LOADING
 # ==========================================
 print("--- Loading Data ---")
-# Using the exact filename from your VS Code explorer
 DATA_FILE = 'smartphone_addiction_data.csv'
 MODEL_CACHE_FILE = 'model_cache.pkl'
-MODEL_TYPE = 'decision_tree_v1'
+MODEL_TYPE = 'random_forest_v1'  # Changed to reflect the new model architecture
 df = pd.read_csv(DATA_FILE)
 
 # Drop unique IDs that don't help the AI learn
@@ -58,7 +57,7 @@ dataset_means = {
 }
 
 # ==========================================
-# BLOCK 3: FAST MODE (CACHE) + TRAINING
+# BLOCK 3: FAST MODE (CACHE) + RANDOM FOREST TRAINING
 # ==========================================
 print("--- Preparing Model ---")
 
@@ -80,18 +79,18 @@ if cache_file.exists():
             scaler = cache_data['scaler']
             encoders = cache_data['encoders']
             feature_names = cache_data['feature_names']
-            print("Fast mode: loaded trained model from cache.")
+            print("Fast mode: loaded trained Random Forest model from cache.")
             if 'accuracy' in cache_data:
                 print(f"Cached Accuracy: {cache_data['accuracy'] * 100:.2f}%")
         else:
-            print("Cache is stale (dataset/model changed). Re-training model...")
+            print("Cache is stale or model type changed. Re-training model...")
     except Exception:
         print("Cache file is invalid. Re-training model...")
 
 if model is None:
-    print("Training model (first run or cache refresh)...")
+    print("Training Random Forest model (Building 100 decision trees)...")
 
-    # Encode categorical columns with one encoder per column
+    # Encode categorical columns
     categorical_cols = df.select_dtypes(include=['object']).columns.tolist()
     if target_col in categorical_cols:
         categorical_cols.remove(target_col)
@@ -103,6 +102,7 @@ if model is None:
     # Define Features (X) and Target (y)
     X = df.drop(target_col, axis=1)
     y = df[target_col]
+    feature_names = X.columns.tolist()
 
     # Train/test split
     X_train, X_test, y_train, y_test = train_test_split(
@@ -114,15 +114,19 @@ if model is None:
     X_train = scaler.fit_transform(X_train)
     X_test = scaler.transform(X_test)
 
-    # Train classifier
-    model = DecisionTreeClassifier(random_state=42, max_depth=6)
+    # --- THE UPGRADE: Random Forest ---
+    model = RandomForestClassifier(
+        n_estimators=100, 
+        max_depth=10, 
+        random_state=42, 
+        n_jobs=-1
+    )
     model.fit(X_train, y_train)
-    feature_names = X.columns.tolist()
 
     # Evaluate once and cache summary
     y_pred = model.predict(X_test)
     model_accuracy = accuracy_score(y_test, y_pred)
-    print(f"\nFinal Accuracy: {model_accuracy * 100:.2f}%")
+    print(f"\nFinal Random Forest Accuracy: {model_accuracy * 100:.2f}%")
     print("\nClassification Report:")
     print(classification_report(y_test, y_pred))
 
@@ -139,9 +143,11 @@ if model is None:
             },
             f,
         )
-    print("Model cache updated for fast mode.")
+    print("Model cache updated for Random Forest.")
 
-
+# ==========================================
+# BLOCK 4: VISUALIZATION
+# ==========================================
 def plot_user_vs_average(user_data):
     """Plot user behavior against dataset averages."""
     user_values = [float(user_data[col]) for col in graph_features if col in user_data]
@@ -175,31 +181,14 @@ def plot_user_vs_average(user_data):
 def predict_addiction():
     """Get user input and predict smartphone addiction"""
     print("\n" + "="*50)
-    print("SMARTPHONE ADDICTION DETECTION SYSTEM")
+    print("SMARTPHONE ADDICTION DETECTION SYSTEM (AI)")
     print("="*50)
     print("\n[INFO] Please enter your data to check addiction level:\n")
-    
-    # Show what each field means
-    print("Field Descriptions:")
-    print("-" * 50)
-    print("1. Age: Your age in years (e.g., 25)")
-    print("2. Gender: Male, Female, or Other")
-    print("3. Daily screen time: Total hours per day on all devices (e.g., 8.5)")
-    print("4. Social media time: Hours spent on social media daily (e.g., 4)")
-    print("5. Gaming time: Hours spent gaming daily (e.g., 2)")
-    print("6. Work/Study time: Hours per day (e.g., 6)")
-    print("7. Sleep: Hours of sleep per night (e.g., 7)")
-    print("8. Notifications: Approximate number per day (e.g., 150)")
-    print("9. App opens: Approximate times you open apps per day (e.g., 80)")
-    print("10. Weekend screen time: Hours on weekends (e.g., 10)")
-    print("11. Stress level: Low, Medium, or High")
-    print("12. Academic/Work impact: Yes or No")
-    print("-" * 50 + "\n")
     
     try:
         user_data = {}
         
-        # Get input for each feature with better prompts
+        # Get input for each feature
         user_data['age'] = float(input("[1] Age (e.g., 25): "))
         gender_input = input("[2] Gender (Male/Female/Other): ").strip()
         user_data['gender'] = gender_input[0].upper() + gender_input[1:].lower() if gender_input else ""
@@ -219,16 +208,13 @@ def predict_addiction():
         # Create dataframe
         user_df = pd.DataFrame([user_data])
         
-        # Encode categorical columns using the same encoders from training
+        # Encode categorical columns
         for col in encoders.keys():
             if col in user_df.columns:
-                # Use transform (not fit_transform) to use pre-learned mappings
                 user_df[col] = encoders[col].transform(user_df[col].astype(str))
         
-        # Make sure columns are in the right order
+        # Align features and scale
         user_df = user_df[feature_names]
-        
-        # Scale the data
         user_scaled = scaler.transform(user_df)
         
         # Make prediction
@@ -240,50 +226,28 @@ def predict_addiction():
         print("RESULTS")
         print("="*50)
         if prediction == 0:
-            print("[PASS] Status: NOT ADDICTED")
-            print(f"   Confidence: {probability[0]*100:.2f}%")
-            print("\nRecommendations:")
-            print("   - Keep maintaining healthy phone habits")
-            print("   - Your usage patterns are healthy")
-            print("   - Continue monitoring your screen time")
+            print(f"[PASS] Status: NOT ADDICTED (Confidence: {probability[0]*100:.2f}%)")
+            print("\nRecommendations: Keep maintaining healthy phone habits!")
         else:
-            print("[ALERT] Status: ADDICTED TO SMARTPHONE")
-            print(f"   Confidence: {probability[1]*100:.2f}%")
-            print("\nRecommendations to improve:")
-            print("   - Reduce daily screen time gradually")
-            print("   - Set specific app usage limits")
-            print("   - Take regular breaks (20-20-20 rule)")
-            print("   - Avoid phone use before bedtime")
-            print("   - Use app blocking features")
-            print("   - Consider professional help if needed")
+            print(f"[ALERT] Status: ADDICTED (Confidence: {probability[1]*100:.2f}%)")
+            print("\nRecommendations: Reduce screen time and set app limits.")
         print("="*50 + "\n")
 
-        show_graph = input("Show graph (user vs dataset average)? (yes/no): ").strip().lower()
+        show_graph = input("Show graph vs dataset average? (yes/no): ").strip().lower()
         if show_graph in ['yes', 'y']:
-            try:
-                plot_user_vs_average(user_data)
-            except Exception as e:
-                print(f"[ERROR] Could not display graph: {str(e)}")
+            plot_user_vs_average(user_data)
         
-    except ValueError as e:
-        print("\n[ERROR] Invalid input! Please check your entries:")
-        print("   - Age: Enter a number (e.g., 25)")
-        print("   - Gender: Enter 'Male', 'Female', or 'Other'")
-        print("   - Screen/Sleep/Notifications/App opens: Enter numbers")
-        print("   - Stress level: Enter 'Low', 'Medium', or 'High'")
-        print("   - Academic/Work impact: Enter 'Yes' or 'No'")
-        print(f"   Error detail: {str(e)}\n")
     except Exception as e:
-        print(f"\n[ERROR] Error: {str(e)}")
-        print("   Please check that you entered valid data and try again.\n")
+        print(f"\n[ERROR] {str(e)}")
 
-# Ask if user wants to make a prediction
-while True:
-    choice = input("\nWould you like to check smartphone addiction? (yes/no): ").lower()
-    if choice == 'yes' or choice == 'y':
-        predict_addiction()
-    elif choice == 'no' or choice == 'n':
-        print("Thank you for using the Smartphone Addiction Detection System!")
-        break
-    else:
-        print("Please enter 'yes' or 'no'")
+# Main loop
+if __name__ == "__main__":
+    while True:
+        choice = input("\nCheck smartphone addiction? (yes/no): ").lower()
+        if choice in ['yes', 'y']:
+            predict_addiction()
+        elif choice in ['no', 'n']:
+            print("Goodbye!")
+            break
+        else:
+            print("Please enter 'yes' or 'no'")
